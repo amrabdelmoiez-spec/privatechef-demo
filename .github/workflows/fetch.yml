@@ -1,0 +1,50 @@
+name: Fetch photos
+on:
+  workflow_dispatch:
+  push:
+    paths: ['queries.txt']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download photos
+        run: |
+          cat > f.py <<'PY'
+          import json, os, urllib.request, urllib.parse, re
+          H={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36','Accept':'application/json'}
+          os.makedirs('photos',exist_ok=True)
+          idx=[]
+          for line in open('queries.txt',encoding='utf-8'):
+            q=line.strip()
+            if not q: continue
+            slug=re.sub(r'[^a-z0-9]+','-',q.lower()).strip('-')
+            url='https://unsplash.com/napi/search/photos?per_page=14&query='+urllib.parse.quote(q)
+            try:
+              d=json.load(urllib.request.urlopen(urllib.request.Request(url,headers=H),timeout=30))
+            except Exception as e:
+              print('ERR',q,e); continue
+            n=0
+            for r in d.get('results',[]):
+              if r.get('premium') or r.get('plus'): continue
+              raw=r['urls']['raw']
+              src=raw+('&' if '?' in raw else '?')+'w=1080&q=78&fm=jpg&fit=max'
+              fn=f'photos/{slug}-{n:02d}.jpg'
+              try:
+                b=urllib.request.urlopen(urllib.request.Request(src,headers={'User-Agent':H['User-Agent']}),timeout=60).read()
+                open(fn,'wb').write(b); n+=1
+                idx.append({'file':fn,'q':q,'id':r['id'],'alt':r.get('alt_description'),'user':r['user']['name'],'w':r['width'],'h':r['height']})
+              except Exception as e: print('IMGERR',src,e)
+            print(q,n)
+          json.dump(idx,open('photos/index.json','w'),indent=1)
+          PY
+          python3 f.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add photos
+          git commit -m "photos" || true
+          git push
